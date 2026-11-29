@@ -26,6 +26,10 @@ public record NetworkIntervalUsage(
         long rxBytesDelta,
         long txBytesDelta,
         double durationSeconds,
-        Instant recordedAt
+        Instant recordedAt,
+        String connectionName
 ) {
+    public NetworkIntervalUsage(long id, String interfaceName, long rxBytesDelta, long txBytesDelta, double durationSeconds, Instant recordedAt) {
+        this(id, interfaceName, rxBytesDelta, txBytesDelta, durationSeconds, recordedAt, null);
+    }
 }

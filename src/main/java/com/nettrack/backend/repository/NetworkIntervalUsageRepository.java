@@ -35,17 +35,17 @@ public class NetworkIntervalUsageRepository {
 
     private static final String INSERT_SQL =
             "INSERT INTO network_interval_usage " +
-            "(interface_name, rx_bytes_delta, tx_bytes_delta, duration_seconds, recorded_at_epoch_ms) " +
-            "VALUES (?, ?, ?, ?, ?)";
+            "(interface_name, rx_bytes_delta, tx_bytes_delta, duration_seconds, recorded_at_epoch_ms, connection_name) " +
+            "VALUES (?, ?, ?, ?, ?, ?)";
 
     private static final String FIND_BY_ID_SQL =
             "SELECT id, interface_name, rx_bytes_delta, tx_bytes_delta, " +
-            "duration_seconds, recorded_at_epoch_ms " +
+            "duration_seconds, recorded_at_epoch_ms, connection_name " +
             "FROM network_interval_usage WHERE id = ?";
 
     private static final String FIND_RECENT_SQL =
             "SELECT id, interface_name, rx_bytes_delta, tx_bytes_delta, " +
-            "duration_seconds, recorded_at_epoch_ms " +
+            "duration_seconds, recorded_at_epoch_ms, connection_name " +
             "FROM network_interval_usage " +
             "ORDER BY recorded_at_epoch_ms DESC, id DESC " +
             "LIMIT ?";
@@ -57,6 +57,16 @@ public class NetworkIntervalUsageRepository {
             "FROM network_interval_usage " +
             "WHERE recorded_at_epoch_ms >= ? AND recorded_at_epoch_ms < ?";
 
+    private static final String SUM_BY_CONNECTION_BETWEEN_SQL =
+            "SELECT connection_name, " +
+            "COALESCE(SUM(rx_bytes_delta), 0) AS rx_total, " +
+            "COALESCE(SUM(tx_bytes_delta), 0) AS tx_total, " +
+            "COUNT(*) AS interval_count " +
+            "FROM network_interval_usage " +
+            "WHERE recorded_at_epoch_ms >= ? AND recorded_at_epoch_ms < ? " +
+            "GROUP BY connection_name " +
+            "ORDER BY (COALESCE(SUM(rx_bytes_delta), 0) + COALESCE(SUM(tx_bytes_delta), 0)) DESC";
+
     private static final RowMapper<NetworkIntervalUsage> ROW_MAPPER = (rs, rowNum) ->
             new NetworkIntervalUsage(
                     rs.getLong("id"),
@@ -64,7 +74,8 @@ public class NetworkIntervalUsageRepository {
                     rs.getLong("rx_bytes_delta"),
                     rs.getLong("tx_bytes_delta"),
                     rs.getDouble("duration_seconds"),
-                    Instant.ofEpochMilli(rs.getLong("recorded_at_epoch_ms"))
+                    Instant.ofEpochMilli(rs.getLong("recorded_at_epoch_ms")),
+                    rs.getString("connection_name")
             );
 
     private final JdbcTemplate jdbcTemplate;
@@ -141,6 +152,7 @@ public class NetworkIntervalUsageRepository {
             ps.setLong(3, result.txBytesDelta());
             ps.setDouble(4, result.durationSeconds());
             ps.setLong(5, epochMs);
+            ps.setString(6, result.connectionName());
             return ps;
         }, keyHolder);
 
@@ -231,6 +243,40 @@ public class NetworkIntervalUsageRepository {
                             intervalCount,
                             startInclusive,
                             endExclusive
+                    );
+                },
+                startMs,
+                endMs
+        );
+    }
+
+    /**
+     * Aggregates usage grouped by connection_name within the period [startInclusive, endExclusive).
+     *
+     * @param startInclusive inclusive period start
+     * @param endExclusive   exclusive period end
+     * @param activeConnection name of the currently active connection
+     * @return list of ConnectionUsage records
+     */
+    public List<com.nettrack.backend.model.ConnectionUsage> sumUsageByConnectionBetween(
+            Instant startInclusive, Instant endExclusive, String activeConnection) {
+        if (startInclusive == null || endExclusive == null || !startInclusive.isBefore(endExclusive)) {
+            throw new IllegalArgumentException("Invalid period bounds");
+        }
+
+        long startMs = startInclusive.toEpochMilli();
+        long endMs = endExclusive.toEpochMilli();
+
+        return jdbcTemplate.query(
+                SUM_BY_CONNECTION_BETWEEN_SQL,
+                (rs, rowNum) -> {
+                    String connName = rs.getString("connection_name");
+                    long rx = rs.getLong("rx_total");
+                    long tx = rs.getLong("tx_total");
+                    long count = rs.getLong("interval_count");
+                    boolean isConnected = activeConnection != null && activeConnection.equalsIgnoreCase(connName);
+                    return new com.nettrack.backend.model.ConnectionUsage(
+                            connName, rx, tx, rx + tx, count, isConnected
                     );
                 },
                 startMs,

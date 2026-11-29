@@ -16,6 +16,11 @@ public record NetworkRateResult(
     long txBytesDelta,
     double rxBytesPerSecond,
     double txBytesPerSecond,
-    double durationSeconds
+    double durationSeconds,
+    String connectionName
 ) {
+    public NetworkRateResult(String interfaceName, long rxBytesDelta, long txBytesDelta,
+                             double rxBytesPerSecond, double txBytesPerSecond, double durationSeconds) {
+        this(interfaceName, rxBytesDelta, txBytesDelta, rxBytesPerSecond, txBytesPerSecond, durationSeconds, null);
+    }
 }

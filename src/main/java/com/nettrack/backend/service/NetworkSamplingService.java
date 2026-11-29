@@ -31,8 +31,9 @@ public class NetworkSamplingService {
     private final LongSupplier nanoTimeSupplier;
 
     private SampleState lastSample;
+    private String lastConnectionName;
 
-    private record SampleState(NetworkInterfaceStats stats, long nanoTime) {
+    private record SampleState(NetworkInterfaceStats stats, long nanoTime, String connectionName) {
     }
 
     /**
@@ -71,10 +72,19 @@ public class NetworkSamplingService {
             throw e;
         }
 
+        String currentConnection = NetworkConnectionResolver.resolveCurrentConnectionName(currentStats.interfaceName());
         long currentNanos = nanoTimeSupplier.getAsLong();
 
+        // If connection changed, reset baseline
+        if (this.lastConnectionName != null && !this.lastConnectionName.equals(currentConnection)) {
+            this.lastConnectionName = currentConnection;
+            this.lastSample = new SampleState(currentStats, currentNanos, currentConnection);
+            return Optional.empty();
+        }
+        this.lastConnectionName = currentConnection;
+
         if (this.lastSample == null) {
-            this.lastSample = new SampleState(currentStats, currentNanos);
+            this.lastSample = new SampleState(currentStats, currentNanos, currentConnection);
             return Optional.empty();
         }
 
@@ -86,19 +96,29 @@ public class NetworkSamplingService {
 
         NetworkInterfaceStats previousStats = this.lastSample.stats();
         if (currentStats.rxBytes() < previousStats.rxBytes() || currentStats.txBytes() < previousStats.txBytes()) {
-            this.lastSample = new SampleState(currentStats, currentNanos);
+            this.lastSample = new SampleState(currentStats, currentNanos, currentConnection);
             return Optional.empty();
         }
 
-        NetworkRateResult result;
+        NetworkRateResult baseResult;
         try {
-            result = calculatorService.calculateRate(previousStats, currentStats, Duration.ofNanos(elapsedNanos));
+            baseResult = calculatorService.calculateRate(previousStats, currentStats, Duration.ofNanos(elapsedNanos));
         } catch (IllegalArgumentException e) {
             this.lastSample = null;
             throw e;
         }
 
-        this.lastSample = new SampleState(currentStats, currentNanos);
+        NetworkRateResult result = new NetworkRateResult(
+                baseResult.interfaceName(),
+                baseResult.rxBytesDelta(),
+                baseResult.txBytesDelta(),
+                baseResult.rxBytesPerSecond(),
+                baseResult.txBytesPerSecond(),
+                baseResult.durationSeconds(),
+                currentConnection
+        );
+
+        this.lastSample = new SampleState(currentStats, currentNanos, currentConnection);
         return Optional.of(result);
     }
 }

@@ -1,6 +1,6 @@
 param(
     [string]$DestDir = "D:\My\NetTrack\dist\windows",
-    [string]$AppVersion = "1.0.0"
+    [string]$AppVersion = "1.0.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,6 +10,8 @@ $jarPath = Join-Path $repoRoot "target\nettrack-backend-0.0.1-SNAPSHOT.jar"
 if (-not (Test-Path $jarPath)) {
     throw "Packaged JAR not found at $jarPath. Run 'mvn clean package' first."
 }
+
+$iconPath = Join-Path $repoRoot "src\main\resources\NetTrack.ico"
 
 $inputDir = Join-Path $repoRoot "target\jpackage-input"
 if (Test-Path $inputDir) {
@@ -33,6 +35,7 @@ if (Test-Path $existingExe) {
     --app-version $AppVersion `
     --vendor "NetTrack" `
     --description "NetTrack Network Bandwidth Monitor" `
+    --icon $iconPath `
     --input $inputDir `
     --main-jar "nettrack-backend-0.0.1-SNAPSHOT.jar" `
     --dest $DestDir `

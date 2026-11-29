@@ -123,4 +123,72 @@ public class NetworkMonitoringController {
                 .cacheControl(CacheControl.noStore())
                 .body(new NetworkUsageSummary(reportingZone.getId(), todayTotals, monthTotals));
     }
+
+    /**
+     * Returns aggregated usage grouped by connection (Wi-Fi SSID, Ethernet) for Today and This Month.
+     *
+     * @return HTTP 200 with ConnectionUsageSummary
+     */
+    @GetMapping(path = "/connections", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<com.nettrack.backend.model.ConnectionUsageSummary> getConnectionUsage() {
+        LocalDate currentDate = LocalDate.now(clock.withZone(reportingZone));
+
+        Instant todayStart = currentDate.atStartOfDay(reportingZone).toInstant();
+        Instant todayEnd = currentDate.plusDays(1).atStartOfDay(reportingZone).toInstant();
+
+        LocalDate firstOfMonth = currentDate.withDayOfMonth(1);
+        Instant monthStart = firstOfMonth.atStartOfDay(reportingZone).toInstant();
+        Instant monthEnd = firstOfMonth.plusMonths(1).atStartOfDay(reportingZone).toInstant();
+
+        // Resolve current connection from stateHolder or system
+        String activeConnection = null;
+        var currentState = stateHolder.getCurrentState();
+        if (currentState != null && currentState.rateResult() != null && currentState.rateResult().connectionName() != null) {
+            activeConnection = currentState.rateResult().connectionName();
+        } else {
+            String iface = (currentState != null && currentState.rateResult() != null)
+                    ? currentState.rateResult().interfaceName() : null;
+            activeConnection = com.nettrack.backend.service.NetworkConnectionResolver.resolveCurrentConnectionName(iface);
+        }
+
+        List<com.nettrack.backend.model.ConnectionUsage> todayList =
+                repository.sumUsageByConnectionBetween(todayStart, todayEnd, activeConnection);
+        List<com.nettrack.backend.model.ConnectionUsage> monthList =
+                repository.sumUsageByConnectionBetween(monthStart, monthEnd, activeConnection);
+
+        // Ensure active connection is at the top of the list if present, or added with 0s if brand new
+        todayList = sortWithActiveFirst(todayList, activeConnection);
+        monthList = sortWithActiveFirst(monthList, activeConnection);
+
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new com.nettrack.backend.model.ConnectionUsageSummary(activeConnection, todayList, monthList));
+    }
+
+    private List<com.nettrack.backend.model.ConnectionUsage> sortWithActiveFirst(
+            List<com.nettrack.backend.model.ConnectionUsage> list, String activeConnection) {
+        if (activeConnection == null || activeConnection.isBlank()) {
+            return list;
+        }
+
+        java.util.List<com.nettrack.backend.model.ConnectionUsage> result = new java.util.ArrayList<>();
+        com.nettrack.backend.model.ConnectionUsage activeItem = null;
+
+        for (var item : list) {
+            if (activeConnection.equalsIgnoreCase(item.connectionName())) {
+                activeItem = new com.nettrack.backend.model.ConnectionUsage(
+                        item.connectionName(), item.rxBytes(), item.txBytes(), item.totalBytes(), item.intervalCount(), true
+                );
+            } else {
+                result.add(item);
+            }
+        }
+
+        if (activeItem == null) {
+            activeItem = new com.nettrack.backend.model.ConnectionUsage(activeConnection, 0, 0, 0, 0, true);
+        }
+
+        result.add(0, activeItem);
+        return result;
+    }
 }
