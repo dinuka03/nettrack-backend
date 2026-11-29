@@ -57,8 +57,6 @@ public class NetworkIntervalUsageRepository {
             "FROM network_interval_usage " +
             "WHERE recorded_at_epoch_ms >= ? AND recorded_at_epoch_ms < ?";
 
-    private static final String REQUIRED_INTERFACE = "wlp3s0";
-
     private static final RowMapper<NetworkIntervalUsage> ROW_MAPPER = (rs, rowNum) ->
             new NetworkIntervalUsage(
                     rs.getLong("id"),
@@ -111,9 +109,8 @@ public class NetworkIntervalUsageRepository {
         if (recordedAt == null) {
             throw new IllegalArgumentException("recordedAt must not be null");
         }
-        if (!REQUIRED_INTERFACE.equals(result.interfaceName())) {
-            throw new IllegalArgumentException(
-                    "interfaceName must be '" + REQUIRED_INTERFACE + "', got: " + result.interfaceName());
+        if (result.interfaceName() == null || result.interfaceName().trim().isEmpty()) {
+            throw new IllegalArgumentException("interfaceName must not be null or blank");
         }
         if (result.rxBytesDelta() < 0) {
             throw new IllegalArgumentException(
