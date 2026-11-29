@@ -13,7 +13,7 @@ public class NetTrackBackendApplication {
 		if (DesktopLauncherSupport.isDesktopMode(args)) {
 			int port = DesktopLauncherSupport.resolveRequestedPort(args);
 			if (DesktopLauncherSupport.isInstanceRunning(port)) {
-				DesktopLauncherSupport.openDesktopWindow("http://localhost:" + port);
+				DesktopLauncherSupport.notifyRunningInstance(port);
 				return;
 			}
 			DesktopLauncherSupport.configurePerUserDatabaseIfUnset(args);

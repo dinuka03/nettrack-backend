@@ -1,5 +1,10 @@
 package com.nettrack.backend.desktop;
 
+import javafx.application.Platform;
+import javafx.embed.swing.JFXPanel;
+import javafx.scene.Scene;
+import javafx.scene.web.WebEngine;
+import javafx.scene.web.WebView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
@@ -14,18 +19,21 @@ import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.MenuItem;
 import java.awt.PopupMenu;
 import java.awt.RenderingHints;
 import java.awt.SystemTray;
 import java.awt.TrayIcon;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -37,17 +45,18 @@ import java.util.List;
 
 /**
  * Desktop launcher helper activated when {@code nettrack.desktop.enabled=true}.
- * Handles single-instance window reuse, per-user SQLite storage, opening the
- * standalone NetTrack window embedded with the React dashboard (via app-mode window),
- * and providing a Quit action via SystemTray / window controls.
+ * Handles single-instance window reuse, per-user SQLite storage, hosting the
+ * embedded JavaFX WebView desktop window with NetTrack branding, and providing
+ * a Quit action via SystemTray and window controls.
  */
 public final class DesktopLauncherSupport {
 
     private static final Logger log = LoggerFactory.getLogger(DesktopLauncherSupport.class);
     private static final int DEFAULT_PORT = 8080;
 
-    private static Process appWindowProcess;
-    private static JFrame fallbackFrame;
+    private static JFrame desktopFrame;
+    private static ConfigurableApplicationContext appContext;
+    private static String appUrl;
 
     private DesktopLauncherSupport() {
     }
@@ -103,6 +112,22 @@ public final class DesktopLauncherSupport {
         }
     }
 
+    public static void notifyRunningInstance(int port) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/api/desktop/focus")
+                    .toURL()
+                    .openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(1000);
+            conn.setReadTimeout(1000);
+            conn.getResponseCode();
+            conn.disconnect();
+            log.info("Notified running instance to bring window to front.");
+        } catch (Exception e) {
+            log.debug("Could not notify running instance: {}", e.getMessage());
+        }
+    }
+
     public static void configurePerUserDatabaseIfUnset(String[] args) {
         if (System.getProperty("spring.datasource.url") != null) {
             return;
@@ -142,128 +167,92 @@ public final class DesktopLauncherSupport {
 
     public static void onApplicationReady(ApplicationReadyEvent event) {
         ConfigurableApplicationContext ctx = event.getApplicationContext();
+        appContext = ctx;
         int port = ctx.getEnvironment().getProperty("local.server.port", Integer.class, DEFAULT_PORT);
-        String url = "http://localhost:" + port;
+        appUrl = "http://localhost:" + port;
 
-        openDesktopWindow(url);
-        setupQuitControl(ctx, url);
+        openDesktopWindow(appUrl);
+        setupQuitControl(ctx, appUrl);
     }
 
     /**
-     * Opens NetTrack in a standalone, dedicated application window with the NetTrack icon and branding.
-     * Starts Microsoft Edge or Chrome in app-window mode (--app=URL) without browser tabs or address bar.
-     * Falls back to a resizable Swing frame if no app-capable browser is available.
+     * Opens NetTrack in a dedicated desktop window embedded with the React dashboard via JavaFX WebView.
      */
     public static void openDesktopWindow(String url) {
-        String os = System.getProperty("os.name", "").toLowerCase();
-        if (os.contains("windows")) {
-            if (openWindowsAppWindow(url)) {
-                return;
-            }
-        } else {
-            if (openLinuxAppWindow(url)) {
-                return;
-            }
+        if (GraphicsEnvironment.isHeadless()) {
+            log.info("Graphics environment is headless. Desktop window omitted.");
+            return;
         }
 
-        // Fallback Swing window
-        openFallbackSwingWindow(url);
-    }
-
-    private static boolean openWindowsAppWindow(String url) {
-        String[] candidates = new String[]{
-                System.getenv("ProgramFiles(x86)") + "\\Microsoft\\Edge\\Application\\msedge.exe",
-                System.getenv("ProgramFiles") + "\\Microsoft\\Edge\\Application\\msedge.exe",
-                System.getenv("LOCALAPPDATA") + "\\Microsoft\\Edge\\Application\\msedge.exe",
-                System.getenv("ProgramFiles") + "\\Google\\Chrome\\Application\\chrome.exe",
-                System.getenv("ProgramFiles(x86)") + "\\Google\\Chrome\\Application\\chrome.exe",
-                System.getenv("LOCALAPPDATA") + "\\Google\\Chrome\\Application\\chrome.exe"
-        };
-
-        String browserExe = null;
-        for (String c : candidates) {
-            if (c != null && new File(c).exists()) {
-                browserExe = c;
-                break;
-            }
-        }
-
-        if (browserExe != null) {
-            try {
-                Path userDataDir = resolveUserDataDir();
-                ProcessBuilder pb = new ProcessBuilder(
-                        browserExe,
-                        "--app=" + url,
-                        "--user-data-dir=" + userDataDir.toAbsolutePath(),
-                        "--window-size=1100,780",
-                        "--name=NetTrack"
-                );
-                appWindowProcess = pb.start();
-                log.info("Launched NetTrack standalone window using {}", browserExe);
-                return true;
-            } catch (Exception e) {
-                log.warn("Failed to launch app window via {}: {}", browserExe, e.getMessage());
-            }
-        }
-        return false;
-    }
-
-    private static boolean openLinuxAppWindow(String url) {
-        String[] candidates = new String[]{"google-chrome", "chromium-browser", "chromium", "microsoft-edge"};
-        for (String cmd : candidates) {
-            try {
-                Path userDataDir = resolveUserDataDir();
-                ProcessBuilder pb = new ProcessBuilder(
-                        cmd,
-                        "--app=" + url,
-                        "--user-data-dir=" + userDataDir.toAbsolutePath(),
-                        "--window-size=1100,780",
-                        "--class=NetTrack"
-                );
-                appWindowProcess = pb.start();
-                log.info("Launched NetTrack standalone window using {}", cmd);
-                return true;
-            } catch (Exception ignored) {
-            }
-        }
-        return false;
-    }
-
-    private static Path resolveUserDataDir() {
-        String os = System.getProperty("os.name", "").toLowerCase();
-        Path base;
-        if (os.contains("windows")) {
-            String localAppData = System.getenv("LOCALAPPDATA");
-            base = (localAppData != null && !localAppData.isBlank())
-                    ? Path.of(localAppData)
-                    : Path.of(System.getProperty("user.home"), "AppData", "Local");
-        } else {
-            String xdgData = System.getenv("XDG_DATA_HOME");
-            base = (xdgData != null && !xdgData.isBlank())
-                    ? Path.of(xdgData)
-                    : Path.of(System.getProperty("user.home"), ".local", "share");
-        }
-        Path dir = base.resolve("NetTrack").resolve("webview-profile");
-        try {
-            Files.createDirectories(dir);
-        } catch (IOException ignored) {
-        }
-        return dir;
-    }
-
-    private static void openFallbackSwingWindow(String url) {
         SwingUtilities.invokeLater(() -> {
-            if (fallbackFrame != null && fallbackFrame.isVisible()) {
-                fallbackFrame.toFront();
-                fallbackFrame.requestFocus();
+            if (desktopFrame != null) {
+                bringToFront();
                 return;
             }
 
-            fallbackFrame = new JFrame("NetTrack");
-            fallbackFrame.setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
-            fallbackFrame.setSize(1024, 720);
-            fallbackFrame.setIconImages(loadAppIcons());
+            try {
+                JFrame frame = new JFrame("NetTrack");
+                desktopFrame = frame;
+                frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+                frame.addWindowListener(new WindowAdapter() {
+                    @Override
+                    public void windowClosing(WindowEvent e) {
+                        if (appContext != null) {
+                            shutdown(appContext);
+                        } else {
+                            frame.dispose();
+                            System.exit(0);
+                        }
+                    }
+                });
 
+                frame.setSize(1100, 780);
+                frame.setMinimumSize(new Dimension(850, 600));
+                frame.setIconImages(loadAppIcons());
+
+                JFXPanel jfxPanel = new JFXPanel();
+                frame.setContentPane(jfxPanel);
+                frame.setLocationRelativeTo(null);
+                frame.setVisible(true);
+
+                Platform.setImplicitExit(false);
+                Platform.runLater(() -> {
+                    try {
+                        WebView webView = new WebView();
+                        WebEngine engine = webView.getEngine();
+                        engine.setUserAgent(engine.getUserAgent() + " NetTrack-Desktop/1.0");
+                        engine.load(url);
+                        Scene scene = new Scene(webView);
+                        jfxPanel.setScene(scene);
+                        log.info("Loaded dashboard in NetTrack desktop window: {}", url);
+                    } catch (Throwable t) {
+                        log.error("Failed to load WebView in desktop window: {}", t.getMessage(), t);
+                        fallbackToSwing(frame, url);
+                    }
+                });
+            } catch (Throwable t) {
+                log.error("Failed to create desktop window: {}", t.getMessage(), t);
+            }
+        });
+    }
+
+    public static void bringToFront() {
+        SwingUtilities.invokeLater(() -> {
+            if (desktopFrame != null) {
+                if (desktopFrame.getExtendedState() == JFrame.ICONIFIED) {
+                    desktopFrame.setExtendedState(JFrame.NORMAL);
+                }
+                desktopFrame.setVisible(true);
+                desktopFrame.toFront();
+                desktopFrame.requestFocus();
+            } else if (appUrl != null) {
+                openDesktopWindow(appUrl);
+            }
+        });
+    }
+
+    private static void fallbackToSwing(JFrame frame, String url) {
+        SwingUtilities.invokeLater(() -> {
             JPanel panel = new JPanel(new BorderLayout(12, 12));
             panel.setBackground(new Color(15, 23, 42)); // dark slate
             panel.setBorder(javax.swing.BorderFactory.createEmptyBorder(24, 24, 24, 24));
@@ -291,13 +280,16 @@ public final class DesktopLauncherSupport {
             actions.add(openBrowserBtn);
             panel.add(actions, BorderLayout.SOUTH);
 
-            fallbackFrame.setContentPane(panel);
-            fallbackFrame.setLocationRelativeTo(null);
-            fallbackFrame.setVisible(true);
+            frame.setContentPane(panel);
+            frame.revalidate();
+            frame.repaint();
         });
     }
 
     private static void setupQuitControl(ConfigurableApplicationContext ctx, String url) {
+        if (GraphicsEnvironment.isHeadless()) {
+            return;
+        }
         if (!SwingUtilities.isEventDispatchThread()) {
             SwingUtilities.invokeLater(() -> setupQuitControl(ctx, url));
             return;
@@ -310,7 +302,7 @@ public final class DesktopLauncherSupport {
                 PopupMenu menu = new PopupMenu();
 
                 MenuItem openItem = new MenuItem("Open NetTrack Window");
-                openItem.addActionListener(e -> openDesktopWindow(url));
+                openItem.addActionListener(e -> bringToFront());
 
                 MenuItem quitItem = new MenuItem("Quit NetTrack");
                 quitItem.addActionListener(e -> shutdown(ctx));
@@ -321,21 +313,18 @@ public final class DesktopLauncherSupport {
 
                 TrayIcon icon = new TrayIcon(trayImg, "NetTrack", menu);
                 icon.setImageAutoSize(true);
-                icon.addActionListener(e -> openDesktopWindow(url));
+                icon.addActionListener(e -> bringToFront());
                 tray.add(icon);
-                return;
             } catch (Exception e) {
                 log.warn("Failed to register system tray icon: {}", e.getMessage());
             }
         }
     }
 
-    private static void shutdown(ConfigurableApplicationContext ctx) {
-        if (appWindowProcess != null && appWindowProcess.isAlive()) {
-            try {
-                appWindowProcess.destroy();
-            } catch (Exception ignored) {
-            }
+    public static void shutdown(ConfigurableApplicationContext ctx) {
+        if (desktopFrame != null) {
+            desktopFrame.dispose();
+            desktopFrame = null;
         }
         Thread shutdownThread = new Thread(() -> {
             int code = SpringApplication.exit(ctx, () -> 0);
