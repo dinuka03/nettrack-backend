@@ -7,3 +7,17 @@ CREATE TABLE IF NOT EXISTS network_interval_usage (
     recorded_at_epoch_ms INTEGER NOT NULL,
     connection_name      TEXT
 );
+
+CREATE TABLE IF NOT EXISTS network_app_usage (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_name       TEXT NOT NULL,
+    app_name              TEXT NOT NULL,
+    app_category          TEXT NOT NULL,
+    period_type           TEXT NOT NULL,
+    period_key            TEXT NOT NULL,
+    rx_bytes              INTEGER NOT NULL,
+    tx_bytes              INTEGER NOT NULL,
+    total_bytes           INTEGER NOT NULL,
+    last_updated_epoch_ms INTEGER NOT NULL,
+    UNIQUE(connection_name, app_name, period_type, period_key)
+);

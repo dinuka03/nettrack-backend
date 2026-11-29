@@ -1,10 +1,14 @@
 package com.nettrack.backend.controller;
 
+import com.nettrack.backend.model.AppUsage;
+import com.nettrack.backend.model.ConnectionUsage;
+import com.nettrack.backend.model.ConnectionUsageSummary;
 import com.nettrack.backend.model.NetworkIntervalUsage;
 import com.nettrack.backend.model.NetworkMonitoringState;
 import com.nettrack.backend.model.NetworkUsageSummary;
 import com.nettrack.backend.model.PeriodUsageTotals;
 import com.nettrack.backend.repository.NetworkIntervalUsageRepository;
+import com.nettrack.backend.service.NetworkAppUsageService;
 import com.nettrack.backend.service.NetworkMonitoringStateHolder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,12 +24,13 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Read-only HTTP REST controller exposing the latest in-memory network monitoring state snapshot
- * and persisted usage history.
+ * Read-only HTTP REST controller exposing the latest in-memory network monitoring state snapshot,
+ * persisted interval usage history, and per-connection usage with per-app breakdowns.
  */
 @RestController
 @RequestMapping("/api/network")
@@ -37,6 +42,7 @@ public class NetworkMonitoringController {
 
     private final NetworkMonitoringStateHolder stateHolder;
     private final NetworkIntervalUsageRepository repository;
+    private final NetworkAppUsageService appUsageService;
     private final Clock clock;
     private final ZoneId reportingZone;
 
@@ -44,21 +50,31 @@ public class NetworkMonitoringController {
     public NetworkMonitoringController(
             NetworkMonitoringStateHolder stateHolder,
             NetworkIntervalUsageRepository repository,
+            @Autowired(required = false) NetworkAppUsageService appUsageService,
             @Value("${nettrack.reporting.timezone:}") String reportingTimezone) {
-        this(stateHolder, repository, Clock.systemUTC(), resolveZoneId(reportingTimezone));
+        this(stateHolder, repository, appUsageService, Clock.systemUTC(), resolveZoneId(reportingTimezone));
     }
 
     public NetworkMonitoringController(NetworkMonitoringStateHolder stateHolder,
                                        NetworkIntervalUsageRepository repository) {
-        this(stateHolder, repository, Clock.systemUTC(), ZoneId.systemDefault());
+        this(stateHolder, repository, null, Clock.systemUTC(), ZoneId.systemDefault());
     }
 
-    NetworkMonitoringController(NetworkMonitoringStateHolder stateHolder,
-                                NetworkIntervalUsageRepository repository,
-                                Clock clock,
-                                ZoneId reportingZone) {
+    public NetworkMonitoringController(NetworkMonitoringStateHolder stateHolder,
+                                       NetworkIntervalUsageRepository repository,
+                                       Clock clock,
+                                       ZoneId reportingZone) {
+        this(stateHolder, repository, null, clock, reportingZone);
+    }
+
+    public NetworkMonitoringController(NetworkMonitoringStateHolder stateHolder,
+                                       NetworkIntervalUsageRepository repository,
+                                       NetworkAppUsageService appUsageService,
+                                       Clock clock,
+                                       ZoneId reportingZone) {
         this.stateHolder = Objects.requireNonNull(stateHolder, "NetworkMonitoringStateHolder must not be null");
         this.repository = Objects.requireNonNull(repository, "NetworkIntervalUsageRepository must not be null");
+        this.appUsageService = appUsageService;
         this.clock = Objects.requireNonNull(clock, "Clock must not be null");
         this.reportingZone = Objects.requireNonNull(reportingZone, "ZoneId must not be null");
     }
@@ -72,14 +88,13 @@ public class NetworkMonitoringController {
 
     /**
      * Returns the latest stored network monitoring state snapshot.
-     *
-     * @return HTTP 200 with Cache-Control: no-store and the immutable NetworkMonitoringState
      */
     @GetMapping(path = "/current", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<NetworkMonitoringState> getCurrentState() {
+        NetworkMonitoringState state = stateHolder.getCurrentState();
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(stateHolder.getCurrentState());
+                .body(state);
     }
 
     /**
@@ -125,12 +140,11 @@ public class NetworkMonitoringController {
     }
 
     /**
-     * Returns aggregated usage grouped by connection (Wi-Fi SSID, Ethernet) for Today and This Month.
-     *
-     * @return HTTP 200 with ConnectionUsageSummary
+     * Returns aggregated usage grouped by connection (Wi-Fi SSID, Ethernet) for Today and This Month,
+     * including per-app breakdown for each connection.
      */
     @GetMapping(path = "/connections", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<com.nettrack.backend.model.ConnectionUsageSummary> getConnectionUsage() {
+    public ResponseEntity<ConnectionUsageSummary> getConnectionUsage() {
         LocalDate currentDate = LocalDate.now(clock.withZone(reportingZone));
 
         Instant todayStart = currentDate.atStartOfDay(reportingZone).toInstant();
@@ -151,33 +165,73 @@ public class NetworkMonitoringController {
             activeConnection = com.nettrack.backend.service.NetworkConnectionResolver.resolveCurrentConnectionName(iface);
         }
 
-        List<com.nettrack.backend.model.ConnectionUsage> todayList =
+        List<ConnectionUsage> todayList =
                 repository.sumUsageByConnectionBetween(todayStart, todayEnd, activeConnection);
-        List<com.nettrack.backend.model.ConnectionUsage> monthList =
+        List<ConnectionUsage> monthList =
                 repository.sumUsageByConnectionBetween(monthStart, monthEnd, activeConnection);
 
+        String todayKey = currentDate.toString();
+        String monthKey = currentDate.getYear() + "-" + String.format("%02d", currentDate.getMonthValue());
+
+        List<ConnectionUsage> todayWithApps = populateApps(todayList, "TODAY", todayKey, todayStart, todayEnd);
+        List<ConnectionUsage> monthWithApps = populateApps(monthList, "THIS_MONTH", monthKey, monthStart, monthEnd);
+
         // Ensure active connection is at the top of the list if present, or added with 0s if brand new
-        todayList = sortWithActiveFirst(todayList, activeConnection);
-        monthList = sortWithActiveFirst(monthList, activeConnection);
+        todayWithApps = sortWithActiveFirst(todayWithApps, activeConnection);
+        monthWithApps = sortWithActiveFirst(monthWithApps, activeConnection);
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(new com.nettrack.backend.model.ConnectionUsageSummary(activeConnection, todayList, monthList));
+                .body(new ConnectionUsageSummary(activeConnection, todayWithApps, monthWithApps));
     }
 
-    private List<com.nettrack.backend.model.ConnectionUsage> sortWithActiveFirst(
-            List<com.nettrack.backend.model.ConnectionUsage> list, String activeConnection) {
+    private List<ConnectionUsage> populateApps(
+            List<ConnectionUsage> list,
+            String periodType,
+            String periodKey,
+            Instant start,
+            Instant end) {
+        List<ConnectionUsage> result = new ArrayList<>(list.size());
+        for (var item : list) {
+            List<AppUsage> apps = List.of();
+            if (appUsageService != null && item.connectionName() != null) {
+                apps = appUsageService.getAppBreakdownForConnection(
+                        item.connectionName(),
+                        periodType,
+                        periodKey,
+                        start,
+                        end,
+                        item.totalBytes(),
+                        item.rxBytes(),
+                        item.txBytes()
+                );
+            }
+            result.add(new ConnectionUsage(
+                    item.connectionName(),
+                    item.rxBytes(),
+                    item.txBytes(),
+                    item.totalBytes(),
+                    item.intervalCount(),
+                    item.isConnected(),
+                    apps
+            ));
+        }
+        return result;
+    }
+
+    private List<ConnectionUsage> sortWithActiveFirst(
+            List<ConnectionUsage> list, String activeConnection) {
         if (activeConnection == null || activeConnection.isBlank()) {
             return list;
         }
 
-        java.util.List<com.nettrack.backend.model.ConnectionUsage> result = new java.util.ArrayList<>();
-        com.nettrack.backend.model.ConnectionUsage activeItem = null;
+        List<ConnectionUsage> result = new ArrayList<>();
+        ConnectionUsage activeItem = null;
 
         for (var item : list) {
             if (activeConnection.equalsIgnoreCase(item.connectionName())) {
-                activeItem = new com.nettrack.backend.model.ConnectionUsage(
-                        item.connectionName(), item.rxBytes(), item.txBytes(), item.totalBytes(), item.intervalCount(), true
+                activeItem = new ConnectionUsage(
+                        item.connectionName(), item.rxBytes(), item.txBytes(), item.totalBytes(), item.intervalCount(), true, item.apps()
                 );
             } else {
                 result.add(item);
@@ -185,7 +239,7 @@ public class NetworkMonitoringController {
         }
 
         if (activeItem == null) {
-            activeItem = new com.nettrack.backend.model.ConnectionUsage(activeConnection, 0, 0, 0, 0, true);
+            activeItem = new ConnectionUsage(activeConnection, 0, 0, 0, 0, true, List.of());
         }
 
         result.add(0, activeItem);

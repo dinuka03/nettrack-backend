@@ -55,6 +55,7 @@ public final class DesktopLauncherSupport {
     private static final int DEFAULT_PORT = 8080;
 
     private static JFrame desktopFrame;
+    private static MiniSpeedBarWindow miniSpeedBar;
     private static ConfigurableApplicationContext appContext;
     private static String appUrl;
 
@@ -172,7 +173,63 @@ public final class DesktopLauncherSupport {
         appUrl = "http://localhost:" + port;
 
         openDesktopWindow(appUrl);
+        openMiniSpeedBar(ctx);
         setupQuitControl(ctx, appUrl);
+    }
+
+    public static void openMiniSpeedBar(ConfigurableApplicationContext ctx) {
+        if (GraphicsEnvironment.isHeadless()) {
+            return;
+        }
+
+        SwingUtilities.invokeLater(() -> {
+            if (miniSpeedBar == null) {
+                miniSpeedBar = new MiniSpeedBarWindow();
+                miniSpeedBar.setMiniBarVisible(true);
+            }
+        });
+
+        Thread updater = new Thread(() -> {
+            com.nettrack.backend.service.NetworkMonitoringStateHolder stateHolder = null;
+            try {
+                stateHolder = ctx.getBean(com.nettrack.backend.service.NetworkMonitoringStateHolder.class);
+            } catch (Exception ignored) {
+            }
+            while (appContext != null && !Thread.currentThread().isInterrupted()) {
+                try {
+                    if (stateHolder != null && miniSpeedBar != null) {
+                        var state = stateHolder.getCurrentState();
+                        if (state != null && state.rateResult() != null && state.status() == com.nettrack.backend.model.MonitoringStatus.READY) {
+                            miniSpeedBar.updateRates(
+                                    state.rateResult().rxBytesPerSecond(),
+                                    state.rateResult().txBytesPerSecond(),
+                                    true
+                            );
+                        } else {
+                            miniSpeedBar.updateRates(0.0, 0.0, false);
+                        }
+                    }
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (Exception ignored) {
+                }
+            }
+        }, "nettrack-minibar-updater");
+        updater.setDaemon(true);
+        updater.start();
+    }
+
+    public static boolean toggleMiniBar() {
+        if (miniSpeedBar != null) {
+            return miniSpeedBar.toggleMiniBar();
+        }
+        return false;
+    }
+
+    public static boolean isMiniBarVisible() {
+        return miniSpeedBar != null && miniSpeedBar.isMiniBarVisible();
     }
 
     /**
@@ -304,10 +361,14 @@ public final class DesktopLauncherSupport {
                 MenuItem openItem = new MenuItem("Open NetTrack Window");
                 openItem.addActionListener(e -> bringToFront());
 
+                MenuItem toggleMiniItem = new MenuItem("Toggle Mini Speed Bar");
+                toggleMiniItem.addActionListener(e -> toggleMiniBar());
+
                 MenuItem quitItem = new MenuItem("Quit NetTrack");
                 quitItem.addActionListener(e -> shutdown(ctx));
 
                 menu.add(openItem);
+                menu.add(toggleMiniItem);
                 menu.addSeparator();
                 menu.add(quitItem);
 
@@ -322,6 +383,10 @@ public final class DesktopLauncherSupport {
     }
 
     public static void shutdown(ConfigurableApplicationContext ctx) {
+        if (miniSpeedBar != null) {
+            miniSpeedBar.dispose();
+            miniSpeedBar = null;
+        }
         if (desktopFrame != null) {
             desktopFrame.dispose();
             desktopFrame = null;
