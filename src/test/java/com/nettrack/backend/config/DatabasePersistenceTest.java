@@ -190,10 +190,10 @@ class DatabasePersistenceTest {
                     "wlp3s0", 100L, 100L, -1.0, 1000L
             ));
 
-            // Unsupported interface
+            // Blank interface_name
             assertThrows(DataAccessException.class, () -> jdbcTemplate.update(
                     "INSERT INTO network_interval_usage (interface_name, rx_bytes_delta, tx_bytes_delta, duration_seconds, recorded_at_epoch_ms) VALUES (?, ?, ?, ?, ?)",
-                    "eth0", 100L, 100L, 1.0, 1000L
+                    "   ", 100L, 100L, 1.0, 1000L
             ));
 
             // Null interface_name
