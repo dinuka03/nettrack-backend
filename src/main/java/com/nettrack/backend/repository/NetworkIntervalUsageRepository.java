@@ -2,6 +2,7 @@ package com.nettrack.backend.repository;
 
 import com.nettrack.backend.model.NetworkIntervalUsage;
 import com.nettrack.backend.model.NetworkRateResult;
+import com.nettrack.backend.model.PeriodUsageTotals;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -48,6 +49,13 @@ public class NetworkIntervalUsageRepository {
             "FROM network_interval_usage " +
             "ORDER BY recorded_at_epoch_ms DESC, id DESC " +
             "LIMIT ?";
+
+    private static final String SUM_USAGE_BETWEEN_SQL =
+            "SELECT COALESCE(SUM(rx_bytes_delta), 0) AS rx_total, " +
+            "COALESCE(SUM(tx_bytes_delta), 0) AS tx_total, " +
+            "COUNT(*) AS interval_count " +
+            "FROM network_interval_usage " +
+            "WHERE recorded_at_epoch_ms >= ? AND recorded_at_epoch_ms < ?";
 
     private static final String REQUIRED_INTERFACE = "wlp3s0";
 
@@ -180,5 +188,56 @@ public class NetworkIntervalUsageRepository {
             throw new IllegalArgumentException("limit must be positive, got: " + limit);
         }
         return jdbcTemplate.query(FIND_RECENT_SQL, ROW_MAPPER, limit);
+    }
+
+    /**
+     * Aggregates total downloaded, uploaded, and combined bytes across all persisted records
+     * within the half-open interval {@code [startInclusive, endExclusive)}.
+     *
+     * @param startInclusive inclusive period start instant; must not be null
+     * @param endExclusive   exclusive period end instant; must not be null and must be after {@code startInclusive}
+     * @return aggregated {@link PeriodUsageTotals} for the period (zeros if no records match)
+     * @throws IllegalArgumentException if either instant is null, not after start, or outside epoch-ms range
+     * @throws org.springframework.dao.DataAccessException on database failure
+     */
+    public PeriodUsageTotals sumUsageBetween(Instant startInclusive, Instant endExclusive) {
+        if (startInclusive == null) {
+            throw new IllegalArgumentException("startInclusive must not be null");
+        }
+        if (endExclusive == null) {
+            throw new IllegalArgumentException("endExclusive must not be null");
+        }
+        if (!startInclusive.isBefore(endExclusive)) {
+            throw new IllegalArgumentException(
+                    "startInclusive must be before endExclusive, got: " + startInclusive + " .. " + endExclusive);
+        }
+
+        final long startMs;
+        final long endMs;
+        try {
+            startMs = startInclusive.toEpochMilli();
+            endMs = endExclusive.toEpochMilli();
+        } catch (ArithmeticException e) {
+            throw new IllegalArgumentException("Period bounds are outside epoch-millisecond long range", e);
+        }
+
+        return jdbcTemplate.queryForObject(
+                SUM_USAGE_BETWEEN_SQL,
+                (rs, rowNum) -> {
+                    long rxTotal = rs.getLong("rx_total");
+                    long txTotal = rs.getLong("tx_total");
+                    long intervalCount = rs.getLong("interval_count");
+                    return new PeriodUsageTotals(
+                            rxTotal,
+                            txTotal,
+                            rxTotal + txTotal,
+                            intervalCount,
+                            startInclusive,
+                            endExclusive
+                    );
+                },
+                startMs,
+                endMs
+        );
     }
 }

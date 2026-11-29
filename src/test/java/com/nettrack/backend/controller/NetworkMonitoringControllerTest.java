@@ -6,6 +6,7 @@ import com.nettrack.backend.model.MonitoringStatus;
 import com.nettrack.backend.model.NetworkMonitoringState;
 import com.nettrack.backend.model.NetworkRateResult;
 import com.nettrack.backend.model.NetworkIntervalUsage;
+import com.nettrack.backend.model.PeriodUsageTotals;
 import com.nettrack.backend.repository.NetworkIntervalUsageRepository;
 import com.nettrack.backend.service.NetworkMonitoringStateHolder;
 import org.junit.jupiter.api.DisplayName;
@@ -354,5 +355,43 @@ class NetworkMonitoringControllerTest {
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(repository);
+    }
+
+    @Test
+    @DisplayName("18. Summary endpoint returns Today and This Month totals with reporting timezone and no-store")
+    void summaryEndpointReturnsTodayAndMonthTotals() throws Exception {
+        java.time.ZoneId colombo = java.time.ZoneId.of("Asia/Colombo");
+        java.time.Clock fixedClock = java.time.Clock.fixed(Instant.parse("2026-11-29T06:30:00Z"), java.time.ZoneOffset.UTC);
+
+        Instant expectedTodayStart = Instant.parse("2026-11-28T18:30:00Z");
+        Instant expectedTodayEnd = Instant.parse("2026-11-29T18:30:00Z");
+        Instant expectedMonthStart = Instant.parse("2026-10-31T18:30:00Z");
+        Instant expectedMonthEnd = Instant.parse("2026-11-30T18:30:00Z");
+
+        PeriodUsageTotals todayTotals = new PeriodUsageTotals(1500L, 500L, 2000L, 3L, expectedTodayStart, expectedTodayEnd);
+        PeriodUsageTotals monthTotals = new PeriodUsageTotals(15000L, 5000L, 20000L, 42L, expectedMonthStart, expectedMonthEnd);
+
+        when(repository.sumUsageBetween(expectedTodayStart, expectedTodayEnd)).thenReturn(todayTotals);
+        when(repository.sumUsageBetween(expectedMonthStart, expectedMonthEnd)).thenReturn(monthTotals);
+
+        NetworkMonitoringController controller = new NetworkMonitoringController(stateHolder, repository, fixedClock, colombo);
+        MockMvc customMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+
+        customMvc.perform(get("/api/network/summary"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.timezone").value("Asia/Colombo"))
+                .andExpect(jsonPath("$.today.rxBytes").value(1500))
+                .andExpect(jsonPath("$.today.txBytes").value(500))
+                .andExpect(jsonPath("$.today.totalBytes").value(2000))
+                .andExpect(jsonPath("$.today.intervalCount").value(3))
+                .andExpect(jsonPath("$.thisMonth.rxBytes").value(15000))
+                .andExpect(jsonPath("$.thisMonth.txBytes").value(5000))
+                .andExpect(jsonPath("$.thisMonth.totalBytes").value(20000))
+                .andExpect(jsonPath("$.thisMonth.intervalCount").value(42));
+
+        verify(repository, times(1)).sumUsageBetween(expectedTodayStart, expectedTodayEnd);
+        verify(repository, times(1)).sumUsageBetween(expectedMonthStart, expectedMonthEnd);
     }
 }

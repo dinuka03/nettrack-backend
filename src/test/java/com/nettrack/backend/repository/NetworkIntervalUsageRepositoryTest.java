@@ -3,6 +3,7 @@ package com.nettrack.backend.repository;
 import com.nettrack.backend.config.SQLiteDataSourceConfig;
 import com.nettrack.backend.model.NetworkIntervalUsage;
 import com.nettrack.backend.model.NetworkRateResult;
+import com.nettrack.backend.model.PeriodUsageTotals;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -725,6 +726,86 @@ class NetworkIntervalUsageRepositoryTest {
             assertThrows(IllegalArgumentException.class, () -> repo.findRecent(-1));
             assertThrows(IllegalArgumentException.class, () -> repo.findRecent(-100));
             assertThrows(IllegalArgumentException.class, () -> repo.findRecent(Integer.MIN_VALUE));
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // 33. sumUsageBetween aggregates all records in half-open period and survives restart
+    // -------------------------------------------------------------------------
+
+    @Test
+    @DisplayName("33. sumUsageBetween returns zeros when empty")
+    void sumUsageBetweenReturnsZerosWhenEmpty() {
+        Path db = tempDir.resolve("summary_empty.db");
+        Instant start = Instant.parse("2026-11-29T00:00:00Z");
+        Instant end = Instant.parse("2026-11-30T00:00:00Z");
+
+        contextRunner(db).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            var repo = ctx.getBean(NetworkIntervalUsageRepository.class);
+
+            PeriodUsageTotals totals = repo.sumUsageBetween(start, end);
+            assertEquals(0L, totals.rxBytes());
+            assertEquals(0L, totals.txBytes());
+            assertEquals(0L, totals.totalBytes());
+            assertEquals(0L, totals.intervalCount());
+            assertEquals(start, totals.periodStart());
+            assertEquals(end, totals.periodEnd());
+        });
+    }
+
+    @Test
+    @DisplayName("34. sumUsageBetween aggregates all rows in [start, end) independent of recent limit and survives restart")
+    void sumUsageBetweenAggregatesAndSurvivesRestart() {
+        Path db = tempDir.resolve("summary_restart.db");
+        Instant start = Instant.parse("2026-11-29T00:00:00Z");
+        Instant end = Instant.parse("2026-11-30T00:00:00Z");
+
+        // First context (simulating initial run)
+        contextRunner(db).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            var repo = ctx.getBean(NetworkIntervalUsageRepository.class);
+
+            // Before start (excluded)
+            repo.insert(new NetworkRateResult("wlp3s0", 999L, 999L, 99.9, 99.9, 10.0), start.minusMillis(1));
+            // Exactly at start (included)
+            repo.insert(new NetworkRateResult("wlp3s0", 1000L, 250L, 100.0, 25.0, 10.0), start);
+            // Inside period
+            repo.insert(new NetworkRateResult("wlp3s0", 2000L, 500L, 200.0, 50.0, 10.0), start.plusSeconds(3600));
+            // Exactly at end (excluded)
+            repo.insert(new NetworkRateResult("wlp3s0", 888L, 888L, 88.8, 88.8, 10.0), end);
+        });
+
+        // Second context (simulating restart against same SQLite file)
+        contextRunner(db).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            var repo = ctx.getBean(NetworkIntervalUsageRepository.class);
+
+            PeriodUsageTotals totals = repo.sumUsageBetween(start, end);
+            assertEquals(3000L, totals.rxBytes());
+            assertEquals(750L, totals.txBytes());
+            assertEquals(3750L, totals.totalBytes());
+            assertEquals(2L, totals.intervalCount());
+
+            // Also verify recent history survived restart
+            assertEquals(4, repo.findRecent(10).size());
+        });
+    }
+
+    @Test
+    @DisplayName("35. sumUsageBetween validates period bounds")
+    void sumUsageBetweenValidatesBounds() {
+        Path db = tempDir.resolve("summary_invalid.db");
+        Instant t1 = Instant.parse("2026-11-29T00:00:00Z");
+
+        contextRunner(db).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            var repo = ctx.getBean(NetworkIntervalUsageRepository.class);
+
+            assertThrows(IllegalArgumentException.class, () -> repo.sumUsageBetween(null, t1));
+            assertThrows(IllegalArgumentException.class, () -> repo.sumUsageBetween(t1, null));
+            assertThrows(IllegalArgumentException.class, () -> repo.sumUsageBetween(t1, t1));
+            assertThrows(IllegalArgumentException.class, () -> repo.sumUsageBetween(t1.plusSeconds(1), t1));
         });
     }
 
