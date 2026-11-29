@@ -328,16 +328,25 @@ class NetworkIntervalUsageRepositoryTest {
     }
 
     @Test
-    @DisplayName("14. insert with wrong interface name throws IllegalArgumentException and creates no row")
-    void insertWrongInterfaceThrows() {
-        Path db = tempDir.resolve("wrong_iface.db");
+    @DisplayName("14. insert with any non-blank interface name succeeds (multi-adapter support)")
+    void insertAnyNonBlankInterfaceSucceeds() {
+        Path db = tempDir.resolve("any_iface.db");
         contextRunner(db).run(ctx -> {
             assertThat(ctx).hasNotFailed();
             var repo = ctx.getBean(NetworkIntervalUsageRepository.class);
+            var jdbc = ctx.getBean(org.springframework.jdbc.core.JdbcTemplate.class);
 
+            // eth0 is now valid — multi-adapter support
             NetworkRateResult eth = new NetworkRateResult("eth0", 100L, 50L, 10.0, 5.0, 1.0);
-            assertThrows(IllegalArgumentException.class, () -> repo.insert(eth, FIXED_INSTANT));
-            assertRowCount(ctx.getBean(org.springframework.jdbc.core.JdbcTemplate.class), 0);
+            long id = repo.insert(eth, FIXED_INSTANT);
+            assertTrue(id > 0, "Generated key must be positive");
+            assertRowCount(jdbc, 1);
+
+            // Wi-Fi (Windows adapter name) is also valid
+            NetworkRateResult wifi = new NetworkRateResult("Wi-Fi", 200L, 100L, 20.0, 10.0, 1.0);
+            long id2 = repo.insert(wifi, FIXED_INSTANT);
+            assertTrue(id2 > 0, "Generated key must be positive");
+            assertRowCount(jdbc, 2);
         });
     }
 
