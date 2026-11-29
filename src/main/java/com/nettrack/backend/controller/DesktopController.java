@@ -9,7 +9,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 /**
- * Controller to handle desktop management requests like window focus and mini speed bar toggle.
+ * Controller to handle desktop management requests: window focus, mini speed bar toggle,
+ * and "Start with Windows" startup shortcut management.
  */
 @RestController
 public class DesktopController {
@@ -29,5 +30,19 @@ public class DesktopController {
     @GetMapping("/api/desktop/mini-bar")
     public ResponseEntity<Map<String, Boolean>> getMiniBarStatus() {
         return ResponseEntity.ok(Map.of("visible", DesktopLauncherSupport.isMiniBarVisible()));
+    }
+
+    @GetMapping("/api/desktop/startup")
+    public ResponseEntity<Map<String, Object>> getStartupStatus() {
+        return ResponseEntity.ok(Map.of(
+                "startWithWindows", DesktopLauncherSupport.isStartWithWindowsEnabled(),
+                "miniBarOnlyMode",  DesktopLauncherSupport.miniBarOnlyMode
+        ));
+    }
+
+    @PostMapping("/api/desktop/startup/toggle")
+    public ResponseEntity<Map<String, Object>> toggleStartup() {
+        boolean enabled = DesktopLauncherSupport.toggleStartWithWindows();
+        return ResponseEntity.ok(Map.of("startWithWindows", enabled));
     }
 }

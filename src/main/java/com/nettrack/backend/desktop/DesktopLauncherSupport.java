@@ -18,6 +18,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
+import java.awt.CheckboxMenuItem;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -30,6 +31,7 @@ import java.awt.PopupMenu;
 import java.awt.RenderingHints;
 import java.awt.SystemTray;
 import java.awt.TrayIcon;
+import java.awt.event.ItemEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
@@ -42,6 +44,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.prefs.Preferences;
 
 /**
  * Desktop launcher helper activated when {@code nettrack.desktop.enabled=true}.
@@ -59,6 +63,15 @@ public final class DesktopLauncherSupport {
     private static ConfigurableApplicationContext appContext;
     private static String appUrl;
 
+    // ── Mini-bar-only / startup preferences ────────────────────────────────────
+    private static final Preferences STARTUP_PREFS =
+            Preferences.userRoot().node("nettrack/startup");
+    private static final String PREF_MINIBAR_ONLY   = "minibar.only";
+    private static final String STARTUP_LNK_NAME    = "NetTrack.lnk";
+
+    /** Set to {@code true} when launched in mini-bar-only mode (no dashboard window). */
+    public static boolean miniBarOnlyMode = false;
+
     private DesktopLauncherSupport() {
     }
 
@@ -69,6 +82,25 @@ public final class DesktopLauncherSupport {
         if (args != null) {
             for (String arg : args) {
                 if ("--nettrack.desktop.enabled=true".equalsIgnoreCase(arg)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns {@code true} when launched in mini-bar-only mode — either via
+     * the {@code nettrack.minibar.only} system property or the matching CLI arg.
+     */
+    public static boolean isMiniBarOnlyMode(String[] args) {
+        if (Boolean.parseBoolean(System.getProperty("nettrack.minibar.only", "false"))) {
+            return true;
+        }
+        if (args != null) {
+            for (String a : args) {
+                if ("--nettrack.minibar.only=true".equalsIgnoreCase(a)
+                        || "--minibar-only".equalsIgnoreCase(a)) {
                     return true;
                 }
             }
@@ -172,7 +204,9 @@ public final class DesktopLauncherSupport {
         int port = ctx.getEnvironment().getProperty("local.server.port", Integer.class, DEFAULT_PORT);
         appUrl = "http://localhost:" + port;
 
-        openDesktopWindow(appUrl);
+        if (!miniBarOnlyMode) {
+            openDesktopWindow(appUrl);
+        }
         openMiniSpeedBar(ctx);
         setupQuitControl(ctx, appUrl);
     }
@@ -295,6 +329,11 @@ public final class DesktopLauncherSupport {
 
     public static void bringToFront() {
         SwingUtilities.invokeLater(() -> {
+            if (desktopFrame == null && appUrl != null) {
+                // Mini-bar-only mode: open the dashboard window on demand.
+                openDesktopWindow(appUrl);
+                return;
+            }
             if (desktopFrame != null) {
                 if (desktopFrame.getExtendedState() == JFrame.ICONIFIED) {
                     desktopFrame.setExtendedState(JFrame.NORMAL);
@@ -302,8 +341,6 @@ public final class DesktopLauncherSupport {
                 desktopFrame.setVisible(true);
                 desktopFrame.toFront();
                 desktopFrame.requestFocus();
-            } else if (appUrl != null) {
-                openDesktopWindow(appUrl);
             }
         });
     }
@@ -364,11 +401,26 @@ public final class DesktopLauncherSupport {
                 MenuItem toggleMiniItem = new MenuItem("Toggle Mini Speed Bar");
                 toggleMiniItem.addActionListener(e -> toggleMiniBar());
 
+                CheckboxMenuItem startupItem = new CheckboxMenuItem(
+                        "Start with Windows", isStartWithWindowsEnabled());
+                startupItem.addItemListener(ev -> {
+                    boolean enable = ev.getStateChange() == ItemEvent.SELECTED;
+                    if (enable) {
+                        createStartupLink();
+                        STARTUP_PREFS.putBoolean(PREF_MINIBAR_ONLY, true);
+                    } else {
+                        removeStartupLink();
+                        STARTUP_PREFS.putBoolean(PREF_MINIBAR_ONLY, false);
+                    }
+                    startupItem.setState(isStartWithWindowsEnabled());
+                });
+
                 MenuItem quitItem = new MenuItem("Quit NetTrack");
                 quitItem.addActionListener(e -> shutdown(ctx));
 
                 menu.add(openItem);
                 menu.add(toggleMiniItem);
+                menu.add(startupItem);
                 menu.addSeparator();
                 menu.add(quitItem);
 
@@ -381,6 +433,79 @@ public final class DesktopLauncherSupport {
             }
         }
     }
+
+    // ── Start-with-Windows ─────────────────────────────────────────────────────
+
+    private static Path getStartupLinkPath() {
+        String appData = System.getenv("APPDATA");
+        if (appData == null || appData.isBlank()) return null;
+        return Path.of(appData,
+                "Microsoft", "Windows", "Start Menu", "Programs", "Startup", STARTUP_LNK_NAME);
+    }
+
+    public static boolean isStartWithWindowsEnabled() {
+        Path lnk = getStartupLinkPath();
+        return lnk != null && Files.exists(lnk);
+    }
+
+    private static void createStartupLink() {
+        try {
+            String localAppData = System.getenv("LOCALAPPDATA");
+            if (localAppData == null || localAppData.isBlank()) {
+                log.warn("LOCALAPPDATA not set; cannot create startup shortcut");
+                return;
+            }
+            String targetExe = localAppData + "\\NetTrack\\NetTrack.exe";
+            String workDir   = localAppData + "\\NetTrack";
+            Path   lnkPath   = getStartupLinkPath();
+            if (lnkPath == null) {
+                log.warn("Cannot resolve startup link path");
+                return;
+            }
+            String psScript = String.format(
+                    "$ws = New-Object -ComObject WScript.Shell; " +
+                    "$s = $ws.CreateShortcut('%s'); " +
+                    "$s.TargetPath = '%s'; " +
+                    "$s.Arguments = '--nettrack.minibar.only=true'; " +
+                    "$s.WorkingDirectory = '%s'; " +
+                    "$s.Save()",
+                    lnkPath.toString().replace("'", "''"),
+                    targetExe.replace("'", "''"),
+                    workDir.replace("'", "''"));
+            ProcessBuilder pb = new ProcessBuilder("powershell.exe",
+                    "-NoProfile", "-NonInteractive", "-Command", psScript);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            boolean done = p.waitFor(10, TimeUnit.SECONDS);
+            log.info("Created startup shortcut at {} (ps1 exit ok={})", lnkPath, done);
+        } catch (Exception e) {
+            log.warn("Failed to create startup link: {}", e.getMessage());
+        }
+    }
+
+    private static void removeStartupLink() {
+        try {
+            Path lnk = getStartupLinkPath();
+            if (lnk != null) Files.deleteIfExists(lnk);
+            log.info("Removed startup shortcut");
+        } catch (Exception e) {
+            log.warn("Failed to remove startup link: {}", e.getMessage());
+        }
+    }
+
+    public static boolean toggleStartWithWindows() {
+        if (isStartWithWindowsEnabled()) {
+            removeStartupLink();
+            STARTUP_PREFS.putBoolean(PREF_MINIBAR_ONLY, false);
+            return false;
+        } else {
+            createStartupLink();
+            STARTUP_PREFS.putBoolean(PREF_MINIBAR_ONLY, true);
+            return true;
+        }
+    }
+
+    // ── Shutdown ───────────────────────────────────────────────────────────────
 
     public static void shutdown(ConfigurableApplicationContext ctx) {
         if (miniSpeedBar != null) {

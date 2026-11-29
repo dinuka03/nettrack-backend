@@ -16,6 +16,8 @@ public class NetTrackBackendApplication {
 				DesktopLauncherSupport.notifyRunningInstance(port);
 				return;
 			}
+			// Detect mini-bar-only mode before Spring starts so onApplicationReady can read it.
+			DesktopLauncherSupport.miniBarOnlyMode = DesktopLauncherSupport.isMiniBarOnlyMode(args);
 			DesktopLauncherSupport.configurePerUserDatabaseIfUnset(args);
 			SpringApplication app = new SpringApplication(NetTrackBackendApplication.class);
 			app.setHeadless(false);
