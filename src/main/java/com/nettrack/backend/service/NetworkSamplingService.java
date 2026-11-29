@@ -26,7 +26,7 @@ import java.util.function.LongSupplier;
 @Service
 public class NetworkSamplingService {
 
-    private final ProcNetDevReaderService readerService;
+    private final NetworkCounterReader readerService;
     private final NetworkRateCalculatorService calculatorService;
     private final LongSupplier nanoTimeSupplier;
 
@@ -39,17 +39,17 @@ public class NetworkSamplingService {
      * Production constructor autowired by Spring, using System::nanoTime for timing.
      */
     @Autowired
-    public NetworkSamplingService(ProcNetDevReaderService readerService, NetworkRateCalculatorService calculatorService) {
+    public NetworkSamplingService(NetworkCounterReader readerService, NetworkRateCalculatorService calculatorService) {
         this(readerService, calculatorService, System::nanoTime);
     }
 
     /**
      * Package-private constructor for deterministic testing with custom time suppliers.
      */
-    NetworkSamplingService(ProcNetDevReaderService readerService,
+    NetworkSamplingService(NetworkCounterReader readerService,
                            NetworkRateCalculatorService calculatorService,
                            LongSupplier nanoTimeSupplier) {
-        this.readerService = Objects.requireNonNull(readerService, "ProcNetDevReaderService must not be null");
+        this.readerService = Objects.requireNonNull(readerService, "NetworkCounterReader must not be null");
         this.calculatorService = Objects.requireNonNull(calculatorService, "NetworkRateCalculatorService must not be null");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "LongSupplier nanoTimeSupplier must not be null");
     }
