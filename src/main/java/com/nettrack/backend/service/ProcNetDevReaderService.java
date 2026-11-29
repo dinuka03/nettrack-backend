@@ -1,6 +1,8 @@
 package com.nettrack.backend.service;
 
 import com.nettrack.backend.model.NetworkInterfaceStats;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -10,21 +12,31 @@ import java.util.List;
 
 /**
  * Service for reading raw network interface byte counters from /proc/net/dev.
- * Specifically monitors the physical Wi-Fi interface wlp3s0.
+ * Defaults to monitoring the physical Wi-Fi interface wlp3s0 unless overridden via
+ * {@code nettrack.monitoring.interface}.
  */
 @Service
-public class ProcNetDevReaderService {
+public class ProcNetDevReaderService implements NetworkCounterReader {
 
     private static final String DEFAULT_FILE_PATH = "/proc/net/dev";
-    private static final String TARGET_INTERFACE = "wlp3s0";
+    private static final String DEFAULT_INTERFACE = "wlp3s0";
     private static final int EXPECTED_FIELD_COUNT = 16;
     private static final int RX_BYTES_INDEX = 0;
     private static final int TX_BYTES_INDEX = 8;
 
     private final Path procNetDevPath;
+    private final String targetInterface;
 
     public ProcNetDevReaderService() {
+        this(DEFAULT_INTERFACE);
+    }
+
+    @Autowired
+    public ProcNetDevReaderService(@Value("${nettrack.monitoring.interface:}") String configuredInterface) {
         this.procNetDevPath = Path.of(DEFAULT_FILE_PATH);
+        this.targetInterface = (configuredInterface == null || configuredInterface.trim().isEmpty())
+                ? DEFAULT_INTERFACE
+                : configuredInterface.trim();
     }
 
     /**
@@ -58,18 +70,18 @@ public class ProcNetDevReaderService {
                 }
 
                 String interfaceName = line.substring(0, colonIndex).trim();
-                if (!TARGET_INTERFACE.equals(interfaceName)) {
+                if (!targetInterface.equals(interfaceName)) {
                     continue;
                 }
 
                 String counterSection = line.substring(colonIndex + 1).trim();
                 if (counterSection.isEmpty()) {
-                    throw new IllegalArgumentException("Malformed row for interface " + TARGET_INTERFACE + ": empty counter section");
+                    throw new IllegalArgumentException("Malformed row for interface " + targetInterface + ": empty counter section");
                 }
 
                 String[] fields = counterSection.split("\\s+");
                 if (fields.length != EXPECTED_FIELD_COUNT) {
-                    throw new IllegalArgumentException("Malformed row for interface " + TARGET_INTERFACE
+                    throw new IllegalArgumentException("Malformed row for interface " + targetInterface
                             + ": expected " + EXPECTED_FIELD_COUNT + " fields, but found " + fields.length);
                 }
 
@@ -80,17 +92,17 @@ public class ProcNetDevReaderService {
                     txBytes = Long.parseLong(fields[TX_BYTES_INDEX]);
                 } catch (NumberFormatException e) {
                     throw new IllegalArgumentException("Invalid nonnumeric or out-of-range counter value for "
-                            + TARGET_INTERFACE, e);
+                            + targetInterface, e);
                 }
 
                 if (rxBytes < 0 || txBytes < 0) {
-                    throw new IllegalArgumentException("Counter values for " + TARGET_INTERFACE + " must be non-negative");
+                    throw new IllegalArgumentException("Counter values for " + targetInterface + " must be non-negative");
                 }
 
-                return new NetworkInterfaceStats(TARGET_INTERFACE, rxBytes, txBytes);
+                return new NetworkInterfaceStats(targetInterface, rxBytes, txBytes);
             }
         }
 
-        throw new IllegalStateException("Target interface " + TARGET_INTERFACE + " not found in " + DEFAULT_FILE_PATH);
+        throw new IllegalStateException("Target interface " + targetInterface + " not found in " + DEFAULT_FILE_PATH);
     }
 }

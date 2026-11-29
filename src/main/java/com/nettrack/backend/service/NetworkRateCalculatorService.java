@@ -13,7 +13,6 @@ import java.time.Duration;
 @Service
 public class NetworkRateCalculatorService {
 
-    private static final String TARGET_INTERFACE = "wlp3s0";
     private static final double NANOS_PER_SECOND = 1_000_000_000.0;
 
     /**
@@ -24,7 +23,7 @@ public class NetworkRateCalculatorService {
      * @param duration time elapsed between start and end snapshots
      * @return NetworkRateResult metrics
      * @throws IllegalArgumentException if any argument is null, duration is non-positive,
-     *                                  interfaces do not match wlp3s0, counters are negative,
+     *                                  interfaces are blank or do not match, counters are negative,
      *                                  or counters decrease
      */
     public NetworkRateResult calculateRate(NetworkInterfaceStats start, NetworkInterfaceStats end, Duration duration) {
@@ -36,18 +35,14 @@ public class NetworkRateCalculatorService {
             throw new IllegalArgumentException("Duration must be strictly positive: " + duration);
         }
 
-        if (start.interfaceName() == null || end.interfaceName() == null) {
-            throw new IllegalArgumentException("Interface name must not be null");
+        if (start.interfaceName() == null || start.interfaceName().trim().isEmpty()
+                || end.interfaceName() == null || end.interfaceName().trim().isEmpty()) {
+            throw new IllegalArgumentException("Interface name must not be null or blank");
         }
 
         if (!start.interfaceName().equals(end.interfaceName())) {
             throw new IllegalArgumentException("Interface names must match: start="
                     + start.interfaceName() + ", end=" + end.interfaceName());
-        }
-
-        if (!TARGET_INTERFACE.equals(start.interfaceName())) {
-            throw new IllegalArgumentException("Only interface " + TARGET_INTERFACE + " is supported; found: "
-                    + start.interfaceName());
         }
 
         if (start.rxBytes() < 0 || start.txBytes() < 0 || end.rxBytes() < 0 || end.txBytes() < 0) {
@@ -67,7 +62,7 @@ public class NetworkRateCalculatorService {
         double txBytesPerSecond = txBytesDelta / durationSeconds;
 
         return new NetworkRateResult(
-                TARGET_INTERFACE,
+                start.interfaceName(),
                 rxBytesDelta,
                 txBytesDelta,
                 rxBytesPerSecond,
