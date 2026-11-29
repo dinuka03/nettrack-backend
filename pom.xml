@@ -15,6 +15,7 @@
 	<description>NetTrack Backend Service</description>
 	<properties>
 		<java.version>21</java.version>
+		<frontend.dist.dir>${project.basedir}/../nettrack-frontend/dist</frontend.dist.dir>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -41,6 +42,15 @@
 	</dependencies>
 
 	<build>
+		<resources>
+			<resource>
+				<directory>src/main/resources</directory>
+			</resource>
+			<resource>
+				<directory>${frontend.dist.dir}</directory>
+				<targetPath>static</targetPath>
+			</resource>
+		</resources>
 		<plugins>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
