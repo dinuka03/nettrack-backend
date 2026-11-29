@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -114,19 +115,19 @@ class NetworkRateCalculatorServiceTest {
     }
 
     @Test
-    @DisplayName("7. Mismatched, non-wlp3s0, or null/blank interface names are rejected")
+    @DisplayName("7. Mismatched, or null/blank interface names are rejected; any non-blank matching name is accepted")
     void interfaceNameValidationRejection() {
         Duration duration = Duration.ofSeconds(1);
 
-        // Mismatched interfaces
+        // Mismatched interfaces must still be rejected
         NetworkInterfaceStats startWlp = new NetworkInterfaceStats("wlp3s0", 1000L, 500L);
         NetworkInterfaceStats endEth = new NetworkInterfaceStats("eth0", 2000L, 1000L);
         assertThrows(IllegalArgumentException.class, () -> calculatorService.calculateRate(startWlp, endEth, duration));
 
-        // Unsupported interface name (identical)
+        // Any non-blank matching name is now accepted (eth0, Wi-Fi, etc.)
         NetworkInterfaceStats startEth = new NetworkInterfaceStats("eth0", 1000L, 500L);
-        assertThrows(IllegalArgumentException.class,
-                () -> calculatorService.calculateRate(startEth, startEth, duration));
+        NetworkInterfaceStats endEth2 = new NetworkInterfaceStats("eth0", 2000L, 1000L);
+        assertDoesNotThrow(() -> calculatorService.calculateRate(startEth, endEth2, duration));
 
         // Null interface name
         NetworkInterfaceStats startNull = new NetworkInterfaceStats(null, 1000L, 500L);
