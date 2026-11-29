@@ -1,9 +1,6 @@
 package com.nettrack.backend.service;
 
 import com.nettrack.backend.model.NetworkInterfaceStats;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,11 +8,11 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * Service for reading raw network interface byte counters from /proc/net/dev.
- * Defaults to monitoring the physical Wi-Fi interface wlp3s0 unless overridden via
+ * Linux implementation of {@link NetworkCounterReader} that reads raw network interface
+ * byte counters from /proc/net/dev. Instantiated by {@link com.nettrack.backend.config.NetworkCounterReaderConfig}
+ * on non-Windows hosts. Defaults to monitoring {@code wlp3s0} unless overridden via
  * {@code nettrack.monitoring.interface}.
  */
-@Service
 public class ProcNetDevReaderService implements NetworkCounterReader {
 
     private static final String DEFAULT_FILE_PATH = "/proc/net/dev";
@@ -31,8 +28,7 @@ public class ProcNetDevReaderService implements NetworkCounterReader {
         this(DEFAULT_INTERFACE);
     }
 
-    @Autowired
-    public ProcNetDevReaderService(@Value("${nettrack.monitoring.interface:}") String configuredInterface) {
+    public ProcNetDevReaderService(String configuredInterface) {
         this.procNetDevPath = Path.of(DEFAULT_FILE_PATH);
         this.targetInterface = (configuredInterface == null || configuredInterface.trim().isEmpty())
                 ? DEFAULT_INTERFACE
