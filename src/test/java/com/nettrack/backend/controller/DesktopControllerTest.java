@@ -28,12 +28,13 @@ class DesktopControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/desktop/startup returns startup status and minibar only flag")
+    @DisplayName("GET /api/desktop/startup returns startup status, minibar only flag, and desktop visibility")
     void testGetStartupStatus() throws Exception {
         mockMvc.perform(get("/api/desktop/startup"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.startWithWindows").isBoolean())
-                .andExpect(jsonPath("$.miniBarOnlyMode").isBoolean());
+                .andExpect(jsonPath("$.miniBarOnlyMode").isBoolean())
+                .andExpect(jsonPath("$.desktopVisible").isBoolean());
     }
 
     @Test

@@ -36,7 +36,8 @@ public class DesktopController {
     public ResponseEntity<Map<String, Object>> getStartupStatus() {
         return ResponseEntity.ok(Map.of(
                 "startWithWindows", DesktopLauncherSupport.isStartWithWindowsEnabled(),
-                "miniBarOnlyMode",  DesktopLauncherSupport.miniBarOnlyMode
+                "miniBarOnlyMode",  DesktopLauncherSupport.miniBarOnlyMode,
+                "desktopVisible",   DesktopLauncherSupport.isDesktopWindowVisible()
         ));
     }
 

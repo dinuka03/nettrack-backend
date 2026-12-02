@@ -60,6 +60,7 @@ public final class DesktopLauncherSupport {
 
     private static JFrame desktopFrame;
     private static MiniSpeedBarWindow miniSpeedBar;
+    private static TrayIcon trayIcon;
     private static ConfigurableApplicationContext appContext;
     private static String appUrl;
 
@@ -288,12 +289,9 @@ public final class DesktopLauncherSupport {
                 frame.addWindowListener(new WindowAdapter() {
                     @Override
                     public void windowClosing(WindowEvent e) {
-                        if (appContext != null) {
-                            shutdown(appContext);
-                        } else {
-                            frame.dispose();
-                            System.exit(0);
-                        }
+                        // Closing the dashboard window hides it only; background monitoring,
+                        // tray icon, and mini speed bar continue running until explicit Quit.
+                        hideDesktopWindow();
                     }
                 });
 
@@ -327,6 +325,18 @@ public final class DesktopLauncherSupport {
         });
     }
 
+    public static void hideDesktopWindow() {
+        SwingUtilities.invokeLater(() -> {
+            if (desktopFrame != null) {
+                desktopFrame.setVisible(false);
+            }
+        });
+    }
+
+    public static boolean isDesktopWindowVisible() {
+        return desktopFrame != null && desktopFrame.isVisible();
+    }
+
     public static void bringToFront() {
         SwingUtilities.invokeLater(() -> {
             if (desktopFrame == null && appUrl != null) {
@@ -335,8 +345,9 @@ public final class DesktopLauncherSupport {
                 return;
             }
             if (desktopFrame != null) {
-                if (desktopFrame.getExtendedState() == JFrame.ICONIFIED) {
-                    desktopFrame.setExtendedState(JFrame.NORMAL);
+                int state = desktopFrame.getExtendedState();
+                if ((state & JFrame.ICONIFIED) != 0) {
+                    desktopFrame.setExtendedState(state & ~JFrame.ICONIFIED);
                 }
                 desktopFrame.setVisible(true);
                 desktopFrame.toFront();
@@ -428,6 +439,7 @@ public final class DesktopLauncherSupport {
                 icon.setImageAutoSize(true);
                 icon.addActionListener(e -> bringToFront());
                 tray.add(icon);
+                trayIcon = icon;
             } catch (Exception e) {
                 log.warn("Failed to register system tray icon: {}", e.getMessage());
             }
@@ -508,6 +520,13 @@ public final class DesktopLauncherSupport {
     // ── Shutdown ───────────────────────────────────────────────────────────────
 
     public static void shutdown(ConfigurableApplicationContext ctx) {
+        if (trayIcon != null && SystemTray.isSupported()) {
+            try {
+                SystemTray.getSystemTray().remove(trayIcon);
+            } catch (Exception ignored) {
+            }
+            trayIcon = null;
+        }
         if (miniSpeedBar != null) {
             miniSpeedBar.dispose();
             miniSpeedBar = null;
