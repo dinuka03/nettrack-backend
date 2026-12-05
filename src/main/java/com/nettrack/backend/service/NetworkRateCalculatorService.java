@@ -67,7 +67,8 @@ public class NetworkRateCalculatorService {
                 txBytesDelta,
                 rxBytesPerSecond,
                 txBytesPerSecond,
-                durationSeconds
+                durationSeconds,
+                null
         );
     }
 }

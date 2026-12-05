@@ -484,7 +484,7 @@ class NetworkIntervalUsageRepositoryTest {
             assertThrows(IllegalArgumentException.class, () -> repo.insert(null, FIXED_INSTANT));
             assertThrows(IllegalArgumentException.class, () -> repo.insert(VALID_RESULT, null));
             assertThrows(IllegalArgumentException.class, () -> repo.insert(
-                    new NetworkRateResult("eth0", 1L, 1L, 1.0, 1.0, 1.0), FIXED_INSTANT));
+                    new NetworkRateResult("   ", 1L, 1L, 1.0, 1.0, 1.0), FIXED_INSTANT));
             assertThrows(IllegalArgumentException.class, () -> repo.insert(
                     new NetworkRateResult("wlp3s0", -1L, 1L, 1.0, 1.0, 1.0), FIXED_INSTANT));
             assertThrows(IllegalArgumentException.class, () -> repo.insert(

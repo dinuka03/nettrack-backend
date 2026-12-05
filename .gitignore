@@ -1,5 +1,6 @@
 # Build output directories
 target/
+dist/
 
 # Compiled class files
 *.class
