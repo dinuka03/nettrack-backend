@@ -190,7 +190,8 @@ public final class DesktopLauncherSupport {
             Path base = (localAppData != null && !localAppData.isBlank())
                     ? Path.of(localAppData)
                     : Path.of(System.getProperty("user.home"), "AppData", "Local");
-            return base.resolve("NetTrack").resolve("nettrack.db");
+            // The per-user installer owns the sibling NetTrack directory.
+            return base.resolve("NetTrackData").resolve("nettrack.db");
         }
         String xdgData = System.getenv("XDG_DATA_HOME");
         Path base = (xdgData != null && !xdgData.isBlank())
